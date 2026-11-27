@@ -1,1 +1,382 @@
+# WEEK 9: CATEGORICAL ANALYSES (CONTINUED) AND AN ORDINAL OUTCOME
+# Source: Group Project Data Brief, page 2 (Weeks 8 and 9).
+# Drafted with AI assistance, then run and checked in R.
+
+# Questions:
+# A. Once training load and previous injuries are taken into account,
+#    is injury still associated with playing position?
+# B. How are venue and opponent rank associated with the RESULT of an
+#    Ashford match (loss < draw < win), an ordered outcome?
+
+library(MASS)   # polr, stepAIC
+library(nnet)   # multinom
+
+set.seed(2026)  # for the parametric bootstraps
+
+# 1. Load the data.
+find_csv <- function(name) {
+  paths <- c(name, file.path("data", name), file.path("Data", name),
+             file.path("..", "data", name), file.path("..", name))
+  paths <- paths[file.exists(paths)]
+  if (!length(paths)) stop("Put ", name, " in the working folder or data/.")
+  read.csv(paths[1], stringsAsFactors = TRUE)
+}
+
+players_week9 <- if (exists("league_players") && is.data.frame(league_players)) {
+  league_players } else find_csv("league_players.csv")
+matches_week9 <- if (exists("ashford_matches") && is.data.frame(ashford_matches)) {
+  ashford_matches } else find_csv("ashford_matches.csv")
+
+stopifnot(
+  nrow(players_week9) == 620, nrow(matches_week9) == 46,
+  !anyNA(players_week9), !anyNA(matches_week9)
+)
+
+# =====================================================================
+# PART A: INJURY, POSITION, TRAINING LOAD AND PREVIOUS INJURIES
+# =====================================================================
+
+# 2. Collapse the ordinal variables.
+# The full table is far too sparse for 620 players, and training_load = 1
+# has only 20 players. Cut points are set from group sizes, not from
+# injury rates.
+
+players_week9$Inj <- factor(players_week9$injured, levels = 0:1,
+                            labels = c("No", "Yes"))
+players_week9$Pos <- players_week9$position
+players_week9$TL <- cut(players_week9$training_load, c(0, 2, 3, 5),
+                        labels = c("Low", "Mid", "High"))
+players_week9$PI <- cut(players_week9$prev_injuries, c(-1, 0, 1, 10),
+                        labels = c("0", "1", "2+"))
+
+print(table(players_week9$TL))
+print(table(players_week9$PI))
+
+tab_week9 <- as.data.frame(table(
+  Inj = players_week9$Inj, Pos = players_week9$Pos,
+  TL = players_week9$TL, PI = players_week9$PI
+))
+
+print(c(cells = nrow(tab_week9),
+        zero_cells = sum(tab_week9$Freq == 0),
+        cells_below_5 = sum(tab_week9$Freq < 5)))
+
+# 72 cells, 30 with counts below 5. The chi-square reference for the
+# deviance is therefore doubtful; a bootstrap is used in step 5.
+
+# 3. Log-linear models: all two-way associations versus three-way.
+
+loglin_2way <- glm(Freq ~ (Inj + Pos + TL + PI)^2,
+                   family = poisson, data = tab_week9)
+loglin_3way <- glm(Freq ~ (Inj + Pos + TL + PI)^3,
+                   family = poisson, data = tab_week9)
+
+print(c(deviance = deviance(loglin_2way), df = df.residual(loglin_2way)))
+print(anova(loglin_2way, loglin_3way, test = "Chisq"))
+
+# All two-way model: deviance 53.5 on 40 df.
+# Adding all three-way terms (28 df) gives p = 0.059, on very sparse data.
+# The three-way terms are not pursued but this is noted as a limitation.
+
+# 4. Backward elimination by likelihood-ratio test (5% level).
+# Same procedure as the Weeks 8 and 9 practical: drop the term with the
+# largest p-value while it exceeds 0.05.
+
+loglin_current <- loglin_2way
+dropped_week9 <- NULL
+
+repeat {
+  d <- drop1(loglin_current, test = "Chisq")
+  d <- d[rownames(d) != "<none>", ]
+  worst <- rownames(d)[which.max(d$`Pr(>Chi)`)]
+  if (d[worst, "Pr(>Chi)"] <= 0.05) break
+  dropped_week9 <- rbind(dropped_week9, data.frame(
+    term = worst, df = d[worst, "Df"], LRT = d[worst, "LRT"],
+    p = d[worst, "Pr(>Chi)"]
+  ))
+  loglin_current <- update(loglin_current,
+                           as.formula(paste(". ~ . -", worst)))
+}
+
+print(dropped_week9, row.names = FALSE)
+print(drop1(loglin_current, test = "Chisq"))
+print(formula(loglin_current))
+
+# Terms dropped in order:
+# TL:PI (p = 0.95), Inj:Pos (p = 0.41), Pos:TL (p = 0.060).
+# Selected model: Inj:TL + Inj:PI + Pos:PI
+# Deviance 69.2 on 53 df, AIC 354.1.
+
+# Cross-check with AIC-based selection.
+loglin_aic <- stepAIC(loglin_2way, direction = "backward", trace = 0)
+print(formula(loglin_aic))
+
+# stepAIC also keeps Pos:TL. The two criteria differ only on that
+# borderline term. Both remove Inj:Pos.
+
+# 5. Goodness of fit: parametric bootstrap of the deviance.
+
+boot_deviance <- function(model, data, B = 1999) {
+  mu <- fitted(model)
+  n <- sum(data$Freq)
+  observed <- deviance(model)
+  sims <- replicate(B, {
+    d <- data
+    d$Freq <- as.vector(rmultinom(1, n, mu / sum(mu)))
+    deviance(glm(formula(model), family = poisson, data = d))
+  })
+  c(observed = observed,
+    p_chisq = pchisq(observed, df.residual(model), lower.tail = FALSE),
+    p_bootstrap = (1 + sum(sims >= observed)) / (B + 1))
+}
+
+print(round(boot_deviance(loglin_current, tab_week9), 4))
+
+# Chi-square p = 0.067, bootstrap p = 0.12.
+# No clear evidence of lack of fit, which does not prove the model is right.
+
+# 6. Independence graph.
+# Edges are the retained two-way terms:
+# Inj - TL, Inj - PI, Pos - PI.
+# Given training load and previous injuries, injury is not associated
+# with position. Position is linked to previous injuries only.
+
+# 7. Odds ratios for injury (logistic form of the same model).
+# Reference: Low training load and no previous injuries.
+
+injury_factors <- glm(Inj ~ TL + PI, family = binomial,
+                      data = players_week9)
+
+print(round(exp(cbind(OR = coef(injury_factors),
+                      confint(injury_factors)))[-1, ], 3))
+
+# High vs Low training load: OR approximately 2.51, CI 1.42 to 4.63.
+# Mid vs Low: OR approximately 1.36, CI 0.74 to 2.55.
+# One previous injury vs none: OR approximately 1.99, CI 1.17 to 3.40.
+# Two or more vs none: OR approximately 3.88, CI 2.36 to 6.47.
+
+# 8. Is position needed once training load and previous injuries are known?
+
+injury_position <- update(injury_factors, . ~ . + Pos)
+print(anova(injury_factors, injury_position, test = "Chisq"))
+print(round(exp(cbind(OR = coef(injury_position),
+                      confint(injury_position)))[
+  c("PosFWD", "PosGK", "PosMID"), ], 3))
+
+# Position adds nothing: p = 0.40.
+# Goalkeeper vs defender OR approximately 1.86, CI 0.90 to 3.74.
+
+# Marginal comparison (position only):
+injury_pos_only <- glm(Inj ~ Pos, family = binomial, data = players_week9)
+print(anova(update(injury_pos_only, . ~ 1), injury_pos_only, test = "Chisq"))
+print(round(exp(cbind(OR = coef(injury_pos_only),
+                      confint(injury_pos_only)))[-1, ], 3))
+
+# Overall position test p = 0.25. The goalkeeper OR of approximately 2.02
+# (CI 1.02 to 3.91) is one contrast of three. It should not be reported
+# as a finding that goalkeepers are at higher risk.
+
+# 9. Sensitivity: use the order of the variables rather than collapsed groups.
+
+injury_scores <- glm(injured ~ training_load + prev_injuries,
+                     family = binomial, data = players_week9)
+injury_raw_factors <- glm(injured ~ factor(training_load) +
+                            factor(prev_injuries),
+                          family = binomial, data = players_week9)
+
+print(round(exp(cbind(OR = coef(injury_scores),
+                      confint(injury_scores)))[-1, ], 3))
+print(anova(injury_scores, injury_raw_factors, test = "Chisq"))
+print(AIC(injury_scores, injury_factors, injury_raw_factors))
+
+# Per extra training-load level: OR approximately 1.41, CI 1.14 to 1.74.
+# Per extra previous injury: OR approximately 1.64, CI 1.38 to 1.96.
+# Linearity is not rejected (p = 0.66) and the score model has the lowest
+# AIC (558.8, against 562.1 and 566.7). The models are fitted to the same
+# 620 players, so the AIC values are comparable.
+
+# Adjusting for age, BMI, minutes and position:
+players_week9$minutes_1000 <- players_week9$minutes_played / 1000
+injury_adjusted <- glm(
+  injured ~ training_load + prev_injuries + age + bmi +
+    minutes_1000 + Pos,
+  family = binomial, data = players_week9
+)
+print(round(exp(cbind(OR = coef(injury_adjusted),
+                      confint(injury_adjusted)))[-1, ], 3))
+
+# Training-load and previous-injury ORs barely change (1.35 and 1.66).
+# Age is associated with injury: OR approximately 1.11 per year,
+# CI 1.05 to 1.18. BMI and minutes show no clear association.
+# Minutes may be reduced by injury as well as exposing players to it,
+# so it is a sensitivity check, not a causal adjustment.
+
+# =====================================================================
+# PART B: ASHFORD MATCH RESULT AS AN ORDINAL OUTCOME
+# =====================================================================
+
+# 10. Create the ordered result from goals scored and conceded.
+
+matches_week9$result <- factor(
+  ifelse(matches_week9$goals_scored > matches_week9$goals_conceded, "Win",
+         ifelse(matches_week9$goals_scored == matches_week9$goals_conceded,
+                "Draw", "Loss")),
+  levels = c("Loss", "Draw", "Win"), ordered = TRUE
+)
+matches_week9$venue <- factor(matches_week9$home_away,
+                              levels = c("Away", "Home"))
+
+print(addmargins(table(matches_week9$venue, matches_week9$result)))
+print(tapply(matches_week9$opponent_rank, matches_week9$result, mean))
+
+# 13 losses, 11 draws, 22 wins.
+# Away: 10 / 6 / 7. Home: 3 / 5 / 15.
+# Mean opponent rank: 8.3 (loss), 14.0 (draw), 14.5 (win).
+# The eight-goal home match is simply a win here, so this outcome is
+# not sensitive to it, unlike the Poisson model in Week 6.
+
+# 11. Proportional-odds models, all fitted to the same 46 matches.
+
+result_null <- polr(result ~ 1, data = matches_week9, Hess = TRUE)
+result_venue <- polr(result ~ venue, data = matches_week9, Hess = TRUE)
+result_rank <- polr(result ~ opponent_rank, data = matches_week9, Hess = TRUE)
+result_model <- polr(result ~ venue + opponent_rank,
+                     data = matches_week9, Hess = TRUE)
+result_interaction <- polr(result ~ venue * opponent_rank,
+                           data = matches_week9, Hess = TRUE)
+
+print(AIC(result_null, result_venue, result_rank,
+          result_model, result_interaction))
+print(anova(result_rank, result_model))
+print(anova(result_venue, result_model))
+print(anova(result_model, result_interaction))
+print(summary(result_model))
+
+# AIC: null 100.8, venue 95.8, rank 96.5, venue + rank 90.9,
+# interaction 92.6.
+# Dropping rank: LRT 7.63, p = 0.006. Dropping venue: LRT 6.94, p = 0.008.
+# The interaction is not needed (p = 0.60).
+# The additive model is retained.
+
+# 12. Odds ratios of a better result (profile-likelihood intervals).
+# polr models logit P(Y <= j) = zeta_j - eta, so a positive coefficient
+# means higher (better) result categories are more likely.
+
+print(round(exp(cbind(OR = coef(result_model),
+                      confint(result_model))), 3))
+
+# Home vs away at the same opponent rank: OR approximately 5.25,
+# CI 1.60 to 19.10.
+# Per one-place increase in rank number: OR approximately 1.125,
+# CI 1.03 to 1.24.
+# The same OR applies to "draw or better vs loss" and to "win vs not win".
+
+new_matches_week9 <- expand.grid(venue = c("Away", "Home"),
+                                 opponent_rank = c(3, 12, 21))
+print(cbind(new_matches_week9,
+            round(predict(result_model, new_matches_week9,
+                          type = "probs"), 3)))
+
+# Home against the rank-12 opponent: loss 0.13, draw 0.23, win 0.64.
+# Away against the rank-12 opponent: loss 0.44, draw 0.30, win 0.26.
+
+# 13. Check the proportional-odds assumption against the multinomial model.
+
+result_multinom <- multinom(result ~ venue + opponent_rank,
+                            data = matches_week9, trace = FALSE)
+lrt_po_week9 <- deviance(result_model) - deviance(result_multinom)
+extra_par_week9 <- result_multinom$edf - result_model$edf
+
+print(c(LRT = lrt_po_week9, extra_parameters = extra_par_week9,
+        p = pchisq(lrt_po_week9, extra_par_week9, lower.tail = FALSE)))
+print(AIC(result_model, result_multinom))
+
+# LRT 1.76 on 2 parameters, p = 0.42.
+# AIC 90.9 (proportional odds) against 93.1 (multinomial).
+
+# With only 46 matches, repeat the test by parametric bootstrap.
+probs_week9 <- predict(result_model, matches_week9, type = "probs")
+B_week9 <- 999
+
+boot_po_week9 <- replicate(B_week9, {
+  d <- matches_week9
+  d$result <- factor(
+    apply(probs_week9, 1, function(p) sample(colnames(probs_week9), 1, prob = p)),
+    levels = c("Loss", "Draw", "Win"), ordered = TRUE
+  )
+  if (nlevels(droplevels(d$result)) < 3) return(NA_real_)
+  fit_po <- try(polr(result ~ venue + opponent_rank, d), silent = TRUE)
+  fit_mn <- try(multinom(result ~ venue + opponent_rank, d, trace = FALSE),
+                silent = TRUE)
+  if (inherits(fit_po, "try-error") || inherits(fit_mn, "try-error")) {
+    NA_real_ } else deviance(fit_po) - deviance(fit_mn)
+})
+
+print((1 + sum(boot_po_week9 >= lrt_po_week9, na.rm = TRUE)) /
+        (sum(!is.na(boot_po_week9)) + 1))
+
+# Bootstrap p approximately 0.47. No evidence against proportional odds.
+# This does not prove the assumption holds.
+
+# 14. Observed against fitted result counts by venue.
+
+fitted_counts_week9 <- aggregate(as.data.frame(probs_week9),
+                                 list(venue = matches_week9$venue), sum)
+fitted_counts_week9[, -1] <- round(fitted_counts_week9[, -1], 2)
+print(fitted_counts_week9)
+print(table(matches_week9$venue, matches_week9$result))
+
+# Close agreement: home wins 15 observed against 14.7 fitted,
+# away losses 10 observed against 9.9 fitted.
+
+# 15. Sensitivity: leave out one opponent at a time (home and away fixture).
+
+loo_week9 <- sapply(unique(matches_week9$opponent_rank), function(r) {
+  coef(polr(result ~ venue + opponent_rank,
+            data = matches_week9[matches_week9$opponent_rank != r, ],
+            Hess = TRUE))
+})
+print(round(t(apply(loo_week9, 1, range)), 3))
+print(round(coef(result_model), 3))
+
+# Venue coefficient ranges from 1.50 to 2.06 (full data 1.66).
+# Rank coefficient ranges from 0.097 to 0.143 (full data 0.118).
+# The conclusions are stable.
+
+# 16. Plot fitted result probabilities against opponent rank.
+
+old_par_week9 <- par(mfrow = c(1, 2))
+result_cols <- c("firebrick", "grey40", "forestgreen")
+
+for (v in c("Away", "Home")) {
+  grid <- data.frame(venue = v, opponent_rank = 1:24)
+  matplot(1:24, predict(result_model, grid, type = "probs"),
+          type = "l", lty = 1, lwd = 2, col = result_cols, ylim = c(0, 1),
+          xlab = "Opponent final league rank (24 = lowest)",
+          ylab = "Fitted probability", main = paste(v, "matches"))
+  if (v == "Away") {
+    legend("topright", c("Loss", "Draw", "Win"), lwd = 2,
+           col = result_cols, bty = "n")
+  }
+}
+
+par(old_par_week9)
+
+# CONCLUSIONS:
+# A. Injury is associated with training load and with previous injuries.
+#    Position is not associated with injury once these are known.
+#    The apparent goalkeeper effect does not hold up.
+# B. Ashford's odds of a better result are higher at home and against
+#    opponents with a higher rank number. The proportional-odds model
+#    fits adequately and is not sensitive to the eight-goal match.
+#
+# LIMITATIONS:
+# Collapsing training load and previous injuries is a modelling choice.
+# 30 of 72 table cells have counts below 5.
+# The 24 clubs are not accounted for in Part A (Week 11).
+# There are only 46 matches, so the intervals in Part B are wide.
+# Each opponent appears twice, so independence is an assumption.
+# Opponent final rank is retrospective and partly reflects results
+# against Ashford. All findings are associations, not causal effects.
+
 
