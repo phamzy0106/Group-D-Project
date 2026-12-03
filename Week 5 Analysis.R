@@ -1,9 +1,5 @@
 # --------------------------------------------------------------------------------
-# Week 5: Residuals and diagnostics, applied to the group project data
 # Response: injured (1 = injured during season, 0 = not)
-# Explanatory variable: training_load (weekly training intensity, 1 = low to 5 = high)
-# Same approach as the turtle example: group the players by training load so each
-
 players <- read.csv("league_players.csv", header = T)
 
 injury <- aggregate(injured ~ training_load, data = players, FUN = sum)
@@ -56,8 +52,6 @@ plot(fitted(fit3), resid(fit3, type = "pearson"),
 par(mfrow = c(1,1))
 
 # The quartic function
-# NOTE: there are only 5 training load levels, so the quartic model has 5 parameters
-# for 5 points. It is the saturated model: it fits exactly, deviance = 0, residuals = 0.
 fit4 <- glm(y ~ poly(training_load, 4), data = injury, family = binomial)
 summary(fit4)
 anova(fit4, test = "Chisq")
