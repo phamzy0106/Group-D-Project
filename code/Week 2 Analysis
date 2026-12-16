@@ -18,6 +18,10 @@ hist(league_players$minutes_played, main = "distribution of minutes played", xla
 boxplot(minutes_played ~ position, data = league_players, main = "minutes played by position", xlab = "position", ylab = "minutes played")
 #we see the GK has the most minutes played, we used boxplots to model the positions easier since it is non-numerical
 
+#proportion model of minutes played by position
+boxplot(prop ~ position, data = league_players, xlab = "Playing position",
+        ylab = "Proportion of minutes played", main = "proportion of minutes played by position")
+
 #age and minutes played
 plot(league_players$age, league_players$minutes_played, main = "age and minutes", xlab = "age", ylab = "minutes played")
 #no correlation between the age and the minutes played, equally inclusive
