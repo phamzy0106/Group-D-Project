@@ -18,3 +18,12 @@ boxplot(prop ~ position, data = league_players, xlab = "Playing position",
 m <- tapply(league_players$prop, league_players$training_load, mean)
 plot(as.numeric(names(m)), m, type = "b", pch = 16, xlab = "Training load",
      ylab = "Mean proportion of minutes", main = "(b) By training load")
+
+#figure 2a
+r <- resid(fit, type = "deviance") / sqrt(phi)
+plot(fitted(fit), r, pch = 16, cex = 0.6, xlab = "Fitted proportion of minutes",
+     ylab = "Scaled deviance residual", main = "(a) Residuals vs fitted")
+abline(h = 0, lty = 2)
+
+#figure 2b
+qqnorm(r, pch = 16, cex = 0.6, main = "(b) Normal Q-Q"); qqline(r)
