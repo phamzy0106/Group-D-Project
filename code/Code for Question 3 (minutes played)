@@ -1,0 +1,20 @@
+#additional code
+league_players <- read.csv("league_players.csv", stringsAsFactors = TRUE)
+n_max <- 46 * 90                                   # 4140 available minutes
+league_players$prop <- league_players$minutes_played / n_max
+ref <- grep("^GK|goal", levels(league_players$position), ignore.case = TRUE, value = TRUE)[1]
+league_players$position <- relevel(league_players$position, ref = ref)   # goalkeeper = reference
+
+fit <- glm(cbind(minutes_played, n_max - minutes_played) ~
+             age + position + training_load + prev_injuries + bmi,
+           family = quasibinomial(link = "logit"), data = league_players)
+phi <- summary(fit)$dispersion 
+
+#figure 1a (with influence to code from week 2)
+boxplot(prop ~ position, data = league_players, xlab = "Playing position",
+        ylab = "Proportion of minutes played", main = "(a) By position")
+
+#figure 1b 
+m <- tapply(league_players$prop, league_players$training_load, mean)
+plot(as.numeric(names(m)), m, type = "b", pch = 16, xlab = "Training load",
+     ylab = "Mean proportion of minutes", main = "(b) By training load")
