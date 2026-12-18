@@ -18,6 +18,30 @@ boxplot(prop ~ position, data = league_players, xlab = "Playing position",
 m <- tapply(league_players$prop, league_players$training_load, mean)
 plot(as.numeric(names(m)), m, type = "b", pch = 16, xlab = "Training load",
      ylab = "Mean proportion of minutes", main = "(b) By training load")
+#figure 1c
+fit_red <- glm(cbind(minutes_played, n_max - minutes_played) ~ position + training_load,
+               family = quasibinomial(link = "logit"), data = league_players)
+pos_order <- c("GK", "DEF", "MID", "FWD")
+newd <- expand.grid(position = factor(pos_order, levels = levels(league_players$position)),
+                    training_load = c(1, 5))
+pr <- predict(fit_red, newd, type = "link", se.fit = TRUE)
+tq <- qt(0.975, df.residual(fit_red))                      # t-based 95% CI, as in the report
+newd$minutes <- n_max * plogis(pr$fit)
+newd$lower   <- n_max * plogis(pr$fit - tq * pr$se.fit)
+newd$upper   <- n_max * plogis(pr$fit + tq * pr$se.fit)
+
+plot(NA, xlim = c(0.5, 4.5), ylim = c(1000, 4000), xaxt = "n", xlab = "",
+     ylab = "Predicted minutes (95% CI)", main = "(c) Fitted model")
+axis(1, at = 1:4, labels = pos_order)
+cols <- c("grey50", "steelblue")
+for (i in 1:2) {
+  s <- newd[newd$training_load == c(1, 5)[i], ]
+  s <- s[match(pos_order, as.character(s$position)), ]       # assisted by Claude
+  x <- 1:4 + c(-0.12, 0.12)[i]
+  points(x, s$minutes, pch = 16, col = cols[i])
+  arrows(x, s$lower, x, s$upper, angle = 90, code = 3, length = 0.03, col = cols[i])
+}
+legend("topright", c("Training load 1", "Training load 5"), pch = 16, col = cols, bty = "n")
 
 #figure 2a
 r <- resid(fit, type = "deviance") / sqrt(phi)
@@ -27,3 +51,15 @@ abline(h = 0, lty = 2)
 
 #figure 2b
 qqnorm(r, pch = 16, cex = 0.6, main = "(b) Normal Q-Q"); qqline(r)
+
+#figure 2c
+r_red <- resid(fit_red, type = "deviance") / sqrt(summary(fit_red)$dispersion)
+club_means <- tapply(r_red, league_players$team, mean)
+club_order <- names(sort(club_means))
+club <- factor(league_players$team, levels = club_order,
+               labels = sub(" .*", "", club_order))
+
+boxplot(r_red ~ club, las = 2, cex.axis = 0.55, xlab = "", ylab = "Scaled deviance residual",
+        main = "(c) Residuals by club", pch = 16, cex = 0.4)
+abline(h = 0, lty = 2)
+
