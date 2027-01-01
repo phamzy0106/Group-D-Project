@@ -19,6 +19,7 @@ boxplot(minutes_played ~ position, data = league_players, main = "minutes played
 #we see the GK has the most minutes played, we used boxplots to model the positions easier since it is non-numerical
 
 #proportion model of minutes played by position
+league_players$prop <- league_players$minutes_played / (46 * 90)
 boxplot(prop ~ position, data = league_players, xlab = "Playing position",
         ylab = "Proportion of minutes played", main = "proportion of minutes played by position")
 

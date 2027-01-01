@@ -1,3 +1,4 @@
+if (!exists("league_players")) league_players <- read.csv("league_players.csv")
 #playing position vs injury (MAIN FOCUS)
 tab1 <- table(league_players$position, league_players$injured)
 addmargins(tab1)
@@ -25,4 +26,4 @@ chi3 <- chisq.test(tab3)
 chi3
 prop.trend.test(tab3[,2], rowSums(tab3))
 
-league_playe
+# Removed unfinished fragment: league_playe

@@ -1,3 +1,4 @@
+if (!exists("league_players")) league_players <- read.csv("league_players.csv")
 #best binom regression model would contain injured
 head(league_players)
 str(league_players)
